@@ -97,11 +97,12 @@ jobs:
           git clone --depth=1 https://github.com/EasyTier/luci-app-easytier.git package/easytier
 
           # 8) VirtualHere(控制界面 + 官方 aarch64 服务端二进制)
-          #    必须放在 package/<分类>/<包名>/ 两级目录下,否则 OpenWrt 元数据扫描会忽略
-          git clone --depth=1 https://github.com/selfcan/luci-app-virtualhere-new.git package/luci/luci-app-virtualhere
+          #    该包 Makefile 依赖 feeds/luci/luci.mk,必须放进 feeds/luci/applications/ 再 feeds install
+          git clone --depth=1 https://github.com/selfcan/luci-app-virtualhere-new.git feeds/luci/applications/luci-app-virtualhere
           curl -fsSL --retry 3 https://www.virtualhere.com/sites/default/files/usbserver/vhusbdarm64 \
-            -o package/luci/luci-app-virtualhere/root/usr/bin/vhusbd
-          chmod +x package/luci/luci-app-virtualhere/root/usr/bin/vhusbd
+            -o feeds/luci/applications/luci-app-virtualhere/root/usr/bin/vhusbd
+          chmod +x feeds/luci/applications/luci-app-virtualhere/root/usr/bin/vhusbd
+          ./scripts/feeds install luci-app-virtualhere
 
           # 9) OFA / OAF 行为管理(OpenAppFilter: luci-app-oaf + appfilter + kmod-oaf)
           git clone --depth=1 https://github.com/destan19/OpenAppFilter.git package/OpenAppFilter
