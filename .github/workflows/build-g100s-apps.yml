@@ -308,9 +308,10 @@ jobs:
         with:
           cache-toolchain: 'true'
 
-      # 先单独编译 OAF, 内核 API 不兼容时几分钟内报错, 避免每次等 2.5 小时
+      # 先编译内核再单独编译 OAF, 内核 API 不兼容时几分钟内报错, 避免每次等 2.5 小时
       - name: Preflight OAF kernel module
         run: |
+          make target/linux/compile -j"$(nproc)"
           make package/OpenAppFilter/oaf/compile -j1 V=s
 
       - name: Build firmware
