@@ -1,0 +1,296 @@
+name: Build G100S-17N3 (PassWall / VNT / EasyTier + 扩展插件)
+
+on:
+  workflow_dispatch:
+    inputs:
+      official_apps:
+        description: '官方固件原有插件（OpenClash / SSR-Plus / Xray / OpenVPN / IPTV / zmesh / 文件共享）'
+        type: boolean
+        default: true
+      dns_apps:
+        description: 'DNS 与去广告（SmartDNS / MosDNS / AdGuard Home）'
+        type: boolean
+        default: true
+      utils_apps:
+        description: '实用工具（ttyd 网页终端 / DDNS-GO / OpenList）'
+        type: boolean
+        default: true
+      mesh_apps:
+        description: '组网扩展（Tailscale / ZeroTier / WireGuard 工具）'
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: g100s-apps-${{ github.ref }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  build:
+    name: Build G100S-17N3 custom firmware
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Prepare the runner
+        run: |
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            ack antlr3 asciidoc autoconf automake autopoint binutils bison \
+            build-essential bzip2 ccache clang cmake cpio curl device-tree-compiler \
+            fastjar file flex g++-multilib gawk gcc-multilib gettext genisoimage \
+            git gperf help2man intltool jq libc6-dev-i386 libelf-dev libfuse-dev \
+            libglib2.0-dev libgmp-dev libltdl-dev libmpc-dev libmpfr-dev \
+            libncurses-dev libnsl-dev libpython3-dev libreadline-dev libssl-dev \
+            libtool llvm ninja-build p7zip-full patch pkgconf python3 python3-dev \
+            python3-pyelftools python3-setuptools qemu-utils rsync scons \
+            squashfs-tools subversion swig texinfo uglifyjs unzip wget xmlto xxd \
+            xz-utils zlib1g-dev zstd
+          sudo apt-get clean
+          df -h .
+
+      # ---------- 核心:加入第三方 app 的编译源 ----------
+      - name: Add third-party feeds and packages
+        run: |
+          set -euo pipefail
+
+          # 1) PassWall 官方 feeds(必须放最顶部,优先于 LEDE 自带源)
+          sed -i '1i src-git passwall_packages https://github.com/Openwrt-Passwall/openwrt-passwall-packages.git;main' feeds.conf.default
+          sed -i '1i src-git passwall_luci https://github.com/Openwrt-Passwall/openwrt-passwall.git;main' feeds.conf.default
+
+          # 2) 更新 feeds
+          ./scripts/feeds update -a
+
+          # 3) 移除 LEDE luci feed 自带的旧 PassWall,避免覆盖 Openwrt-Passwall 的新版
+          rm -rf feeds/luci/applications/luci-app-passwall feeds/luci/applications/luci-app-passwall2
+
+          # 4) 移除 LEDE 自带可能冲突的旧核心库,统一用 PassWall 官方源
+          #    必须在 feeds install 之前删,避免留下悬空符号链接
+          for p in xray-core v2ray-geodata sing-box chinadns-ng dns2socks hysteria \
+                   ipt2socks microsocks naiveproxy shadowsocks-rust shadowsocksr-libev \
+                   simple-obfs tcping v2ray-plugin xray-plugin geoview shadow-tls smartdns; do
+            rm -rf "feeds/packages/net/$p"
+          done
+
+          # 5) 安装全部 feeds
+          ./scripts/feeds install -a
+
+          # 6) VNT(luci-app-vnt + vnt 主程序)
+          git clone --depth=1 https://github.com/lmq8267/luci-app-vnt.git package/vnt
+          # 兼容 LuCI 新版 pcdata
+          sed -i 's/util\/xml/g' package/vnt/luci-app-vnt/luasrc/model/cbi/vnt.lua 2>/dev/null || true
+
+          # 7) EasyTier(easytier 主程序 + luci-app-easytier 界面)
+          git clone --depth=1 https://github.com/EasyTier/luci-app-easytier.git package/easytier
+
+          # 8) VirtualHere(控制界面 + 官方 aarch64 服务端二进制)
+          git clone --depth=1 https://github.com/selfcan/luci-app-virtualhere-new.git package/virtualhere
+          curl -fsSL --retry 3 https://www.virtualhere.com/sites/default/files/usbserver/vhusbdarm64 \
+            -o package/virtualhere/root/usr/bin/vhusbd
+          chmod +x package/virtualhere/root/usr/bin/vhusbd
+
+          # 9) OFA / OAF 行为管理(OpenAppFilter: luci-app-oaf + appfilter + kmod-oaf)
+          git clone --depth=1 https://github.com/destan19/OpenAppFilter.git package/OpenAppFilter
+
+          echo "Feeds and packages added successfully."
+
+      - name: Configure G100S-17N3 only
+        env:
+          IN_OFFICIAL: ${{ inputs.official_apps }}
+          IN_DNS: ${{ inputs.dns_apps }}
+          IN_UTILS: ${{ inputs.utils_apps }}
+          IN_MESH: ${{ inputs.mesh_apps }}
+        run: |
+          # ---------- 基础 + 必装三件套 ----------
+          options=(
+            CONFIG_TARGET_zte=y
+            CONFIG_TARGET_zte_zx279133=y
+            CONFIG_TARGET_DEVICE_zte_zx279133_DEVICE_zte_g100s-17n3=y
+            CONFIG_TARGET_ROOTFS_INITRAMFS=y
+            CONFIG_TARGET_ROOTFS_INITRAMFS_SEPARATE=y
+            CONFIG_TARGET_ROOTFS_SQUASHFS=y
+            CONFIG_JSON_OVERVIEW_IMAGE_INFO=y
+            CONFIG_USE_APK=y
+            CONFIG_LUCI_LANG_zh_Hans=y
+            CONFIG_PACKAGE_default-settings=y
+            CONFIG_PACKAGE_autocore-arm=y
+            CONFIG_PACKAGE_firewall4=y
+            CONFIG_PACKAGE_luci-app-firewall=y
+            CONFIG_PACKAGE_luci-i18n-firewall-zh-cn=y
+            CONFIG_PACKAGE_luci-i18n-base-zh-cn=y
+            CONFIG_PACKAGE_luci-app-package-manager=y
+            CONFIG_PACKAGE_luci-i18n-package-manager-zh-cn=y
+            CONFIG_PACKAGE_luci-app-zte-pon=y
+            CONFIG_PACKAGE_luci-i18n-zte-pon-zh-cn=y
+            # 你指定的三个 app
+            CONFIG_PACKAGE_luci-app-passwall=y
+            CONFIG_PACKAGE_luci-app-passwall_Iptables_Transparent_Proxy=n
+            CONFIG_PACKAGE_luci-app-passwall_Nftables_Transparent_Proxy=y
+            CONFIG_PACKAGE_luci-app-passwall_INCLUDE_SingBox=y
+            CONFIG_PACKAGE_luci-app-passwall_INCLUDE_Geoview=y
+            CONFIG_PACKAGE_luci-app-passwall_INCLUDE_Xray=y
+            CONFIG_PACKAGE_vnt=y
+            CONFIG_PACKAGE_luci-app-vnt=y
+            CONFIG_PACKAGE_easytier=y
+            CONFIG_PACKAGE_luci-app-easytier=y
+          )
+
+          # ---------- 官方固件原有插件 ----------
+          if [ "$IN_OFFICIAL" = "true" ]; then
+            options+=(
+              CONFIG_PACKAGE_luci-app-openclash=y
+              CONFIG_PACKAGE_luci-app-ssr-plus=y
+              CONFIG_PACKAGE_xray-core=y
+              CONFIG_PACKAGE_luci-app-openvpn-server=y
+              CONFIG_PACKAGE_luci-app-vsftpd=y
+              CONFIG_PACKAGE_luci-app-ksmbd=y
+              CONFIG_PACKAGE_luci-app-vlmcsd=y
+              CONFIG_PACKAGE_luci-app-ramfree=y
+              CONFIG_PACKAGE_luci-app-zte-iptv=y
+              CONFIG_PACKAGE_luci-i18n-zte-iptv-zh-cn=y
+              CONFIG_PACKAGE_luci-app-zmesh=y
+              CONFIG_PACKAGE_prplmesh=y
+              CONFIG_PACKAGE_prplmesh-helper=y
+            )
+          fi
+
+          # ---------- DNS 与去广告 ----------
+          if [ "$IN_DNS" = "true" ]; then
+            options+=(
+              CONFIG_PACKAGE_luci-app-smartdns=y
+              CONFIG_PACKAGE_smartdns=y
+              CONFIG_PACKAGE_luci-app-mosdns=y
+              CONFIG_PACKAGE_mosdns=y
+              CONFIG_PACKAGE_luci-app-adguardhome=y
+              CONFIG_PACKAGE_adguardhome=y
+            )
+          fi
+
+          # ---------- 实用工具 ----------
+          if [ "$IN_UTILS" = "true" ]; then
+            options+=(
+              CONFIG_PACKAGE_luci-app-ttyd=y
+              CONFIG_PACKAGE_ttyd=y
+              CONFIG_PACKAGE_luci-app-ddns-go=y
+              CONFIG_PACKAGE_ddns-go=y
+              CONFIG_PACKAGE_luci-app-openlist=y
+              CONFIG_PACKAGE_openlist=y
+            )
+          fi
+
+          # ---------- 组网扩展 ----------
+          if [ "$IN_MESH" = "true" ]; then
+            options+=(
+              CONFIG_PACKAGE_luci-app-tailscale-community=y
+              CONFIG_PACKAGE_tailscale=y
+              CONFIG_PACKAGE_luci-app-zerotier=y
+              CONFIG_PACKAGE_zerotier=y
+              CONFIG_PACKAGE_luci-proto-wireguard=y
+              CONFIG_PACKAGE_wireguard-tools=y
+            )
+          fi
+
+          # ---------- 你清单中补齐的 4 项(默认全装) ----------
+          options+=(
+            CONFIG_PACKAGE_p910nd=y
+            CONFIG_PACKAGE_luci-app-p910nd=y
+            CONFIG_PACKAGE_lucky=y
+            CONFIG_PACKAGE_luci-app-lucky=y
+            CONFIG_PACKAGE_luci-app-virtualhere=y
+            CONFIG_PACKAGE_luci-app-oaf=y
+            CONFIG_PACKAGE_luci-i18n-oaf-zh-cn=y
+          )
+
+          printf '%s\n' "${options[@]}" > .config
+          make defconfig
+
+          echo "=== 验证关键配置是否生效 ==="
+          for option in "${options[@]}"; do
+            [[ "$option" == *=n ]] && continue
+            grep -Fx "$option" .config || { echo "::error::缺失配置 $option"; exit 1; }
+          done
+
+          sed -i -E 's/^([[:space:]]*option[[:space:]]+lang[[:space:]]+).*/\1zh_cn/' \
+            feeds/luci/modules/luci-base/root/etc/config/luci
+
+      - name: Cache source downloads
+        uses: actions/cache@v6
+        with:
+          path: dl
+          key: lede-g100s-apps-${{ github.sha }}
+          restore-keys: lede-g100s-apps-
+
+      - name: Prepare build tools and download sources
+        uses: ./.github/actions/prepare-build
+        with:
+          cache-toolchain: 'true'
+
+      - name: Build firmware
+        run: |
+          make -j24 -l"$(($(nproc) + 2))" CONFIG_BUILD_LOG=y || make -j1 V=s
+
+      - name: Collect firmware
+        run: |
+          set -euo pipefail
+          mkdir -p firmware
+          cp bin/targets/zte/zx279133/*g100s-17n3* firmware/
+          cp bin/targets/zte/zx279133/sha256sums firmware/ 2>/dev/null || true
+          (cd firmware && sha256sum ./* > ../sha256sums.txt)
+          mv ../sha256sums.txt firmware/
+          ls -lh firmware/
+
+      - name: Upload firmware artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: g100s-17n3-custom
+          path: firmware/
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Upload build diagnostics
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: g100s-diagnostics-${{ github.run_number }}
+          path: |
+            .config
+            logs/
+          include-hidden-files: true
+          if-no-files-found: warn
+
+  release:
+    name: Publish custom firmware
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: g100s-17n3-custom
+          path: firmware
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TZ: Asia/Shanghai
+        run: |
+          cd firmware
+          version="$(date +%Y.%m.%d)-g100s-apps"
+          gh release create "custom-$version" \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "G100S-17N3 定制版 $version" \
+            --notes "基于 coolsnowwolf/lede。集成 PassWall / VNT / EasyTier，并可选 OpenClash、SSR-Plus、SmartDNS、MosDNS、AdGuard Home、ttyd、DDNS-GO、OpenList、Tailscale、ZeroTier。仅适用于 G100S-17N3 512M (464M UBI)。" \
+            ./*
