@@ -138,6 +138,12 @@ jobs:
 
           # 9) OFA / OAF 行为管理(OpenAppFilter: luci-app-oaf + appfilter + kmod-oaf)
           git clone --depth=1 https://github.com/destan19/OpenAppFilter.git package/OpenAppFilter
+          # 修复新内核 -Werror=implicit-function-declaration:
+          # OAF 的 5 个内核模块用了 strncpy/memcpy 等却未包含 string.h,
+          # 在 Linux 7.x 下会报 implicit declaration 并编译失败。
+          for f in package/OpenAppFilter/oaf/src/*.c; do
+            grep -q '#include <linux/string.h>' "$f" || sed -i '1i #include <linux/string.h>' "$f"
+          done
 
           echo "Feeds and packages added successfully."
 
