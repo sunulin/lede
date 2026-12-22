@@ -100,7 +100,7 @@ jobs:
           git clone --depth=1 https://github.com/selfcan/luci-app-virtualhere-new.git package/luci-app-virtualhere
           curl -fsSL --retry 3 https://www.virtualhere.com/sites/default/files/usbserver/vhusbdarm64 \
             -o package/luci-app-virtualhere/root/usr/bin/vhusbd
-          chmod +x package/virtualhere/root/usr/bin/vhusbd
+          chmod +x package/luci-app-virtualhere/root/usr/bin/vhusbd
 
           # 9) OFA / OAF 行为管理(OpenAppFilter: luci-app-oaf + appfilter + kmod-oaf)
           git clone --depth=1 https://github.com/destan19/OpenAppFilter.git package/OpenAppFilter
