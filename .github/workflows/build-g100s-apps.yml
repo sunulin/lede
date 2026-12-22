@@ -73,8 +73,9 @@ jobs:
           # 2) 更新 feeds
           ./scripts/feeds update -a
 
-          # 3) 移除 LEDE luci feed 自带的旧 PassWall,避免覆盖 Openwrt-Passwall 的新版
+          # 3) 移除 LEDE feeds 自带的旧版 PassWall / 旧版 OAF,避免与新版重名导致 Kconfig 递归依赖
           rm -rf feeds/luci/applications/luci-app-passwall feeds/luci/applications/luci-app-passwall2
+          rm -rf feeds/packages/net/open-app-filter feeds/luci/applications/luci-app-appfilter
 
           # 4) 移除 LEDE 自带可能冲突的旧核心库,统一用 PassWall 官方源
           #    必须在 feeds install 之前删,避免留下悬空符号链接
