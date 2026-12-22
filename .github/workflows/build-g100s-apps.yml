@@ -324,8 +324,7 @@ jobs:
           mkdir -p firmware
           cp bin/targets/zte/zx279133/*g100s-17n3* firmware/
           cp bin/targets/zte/zx279133/sha256sums firmware/ 2>/dev/null || true
-          (cd firmware && sha256sum ./* > ../sha256sums.txt)
-          mv ../sha256sums.txt firmware/
+          (cd firmware && sha256sum ./* > sha256sums.txt)
           ls -lh firmware/
 
       - name: Upload firmware artifact
