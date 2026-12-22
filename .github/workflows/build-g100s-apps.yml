@@ -214,7 +214,11 @@ jobs:
           )
 
           printf '%s\n' "${options[@]}" > .config
-          make defconfig
+          make defconfig 2>&1 | tee /tmp/defconfig.log
+          if grep -q "recursive dependency detected" /tmp/defconfig.log; then
+            echo "=== ::warning::Kconfig recursive dependency, dumping context ==="
+            grep -n -B4 -A10 'config PACKAGE_kmod-oaf' tmp/.config-package.in | head -80
+          fi
 
           echo "=== 验证关键配置是否生效 ==="
           for option in "${options[@]}"; do
