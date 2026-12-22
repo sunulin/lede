@@ -138,13 +138,34 @@ jobs:
 
           # 9) OFA / OAF 行为管理(OpenAppFilter: luci-app-oaf + appfilter + kmod-oaf)
           git clone --depth=1 https://github.com/destan19/OpenAppFilter.git package/OpenAppFilter
-          # 修复新内核 -Werror=implicit-function-declaration:
-          # Linux 6.13+ 把 strncpy 声明从 <linux/string.h> 移到 <string.h>,
-          # OAF 源码两个都没包含, 必须同时补上。
-          for f in package/OpenAppFilter/oaf/src/*.c; do
-            grep -q '#include <string.h>' "$f" || sed -i '1i #include <string.h>' "$f"
-            grep -q '#include <linux/string.h>' "$f" || sed -i '1i #include <linux/string.h>' "$f"
-          done
+          # 修复新内核 7.x 移除 strncpy 导致的编译失败:
+          # - 内核 -nostdinc 下不存在 <string.h>
+          # - <linux/string.h> 也不再声明 strncpy
+          # 因此向 OAF 源码注入本地 strncpy 兼容实现, 不依赖内核符号。
+          python3 - <<'PYEOF'
+          import glob
+          compat = """
+          /* Compat: newer kernels removed strncpy(); provide local implementation */
+          static inline char *oaf_compat_strncpy(char *dest, const char *src, size_t n)
+          {
+              char *p = dest;
+              while (n && (*p++ = *src++))
+                  n--;
+              while (n--)
+                  *p++ = '\\0';
+              return dest;
+          }
+          #define strncpy oaf_compat_strncpy
+          """
+          for f in glob.glob('package/OpenAppFilter/oaf/src/*.c'):
+              s = open(f).read()
+              if 'oaf_compat_strncpy' in s:
+                  continue
+              lines = s.splitlines(True)
+              last_inc = max([i for i, l in enumerate(lines) if l.lstrip().startswith('#include')], default=0)
+              lines.insert(last_inc + 1, compat)
+              open(f, 'w').writelines(lines)
+          PYEOF
           # 双保险: 把 implicit declaration / builtin mismatch 降级为 warning
           sed -i '/^MAKE_OPTS:=/i KCFLAGS += -Wno-error=implicit-function-declaration -Wno-error=builtin-declaration-mismatch' package/OpenAppFilter/oaf/Makefile
 
