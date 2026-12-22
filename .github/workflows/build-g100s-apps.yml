@@ -96,12 +96,44 @@ jobs:
           # 7) EasyTier(easytier 主程序 + luci-app-easytier 界面)
           git clone --depth=1 https://github.com/EasyTier/luci-app-easytier.git package/easytier
 
-          # 8) VirtualHere(控制界面 + 官方 aarch64 服务端二进制)
-          #    该包 Makefile 依赖 feeds/luci/luci.mk,必须放进 feeds/luci/applications/ 再 feeds install
-          git clone --depth=1 https://github.com/selfcan/luci-app-virtualhere-new.git feeds/luci/applications/luci-app-virtualhere
+          # 8) VirtualHere(独立 src-link feed + 标准 Makefile + 官方 aarch64 服务端二进制)
+          mkdir -p custom-feeds/luci-app-virtualhere
+          git clone --depth=1 https://github.com/selfcan/luci-app-virtualhere-new.git custom-feeds/luci-app-virtualhere
           curl -fsSL --retry 3 https://www.virtualhere.com/sites/default/files/usbserver/vhusbdarm64 \
-            -o feeds/luci/applications/luci-app-virtualhere/root/usr/bin/vhusbd
-          chmod +x feeds/luci/applications/luci-app-virtualhere/root/usr/bin/vhusbd
+            -o custom-feeds/luci-app-virtualhere/root/usr/bin/vhusbd
+          chmod +x custom-feeds/luci-app-virtualhere/root/usr/bin/vhusbd
+          cat > custom-feeds/luci-app-virtualhere/Makefile <<'EOF'
+          include $(TOPDIR)/rules.mk
+          PKG_NAME:=luci-app-virtualhere
+          PKG_VERSION:=1.0
+          PKG_RELEASE:=1
+          include $(INCLUDE_DIR)/package.mk
+          define Package/luci-app-virtualhere
+            SECTION:=luci
+            CATEGORY:=LuCI
+            SUBMENU:=3. Applications
+            TITLE:=LuCI support for VirtualHere
+            DEPENDS:=+luci-base
+            PKGARCH:=all
+          endef
+          define Package/luci-app-virtualhere/description
+            LuCI web interface for VirtualHere USB server.
+          endef
+          define Build/Compile
+          endef
+          define Package/luci-app-virtualhere/install
+          	$(INSTALL_DIR) $(1)/usr/lib/lua/luci/controller $(1)/usr/lib/lua/luci/view/vhusbd
+          	$(INSTALL_DIR) $(1)/etc/init.d $(1)/usr/bin
+          	$(INSTALL_DATA) ./luasrc/controller/vhusbd.lua $(1)/usr/lib/lua/luci/controller/vhusbd.lua
+          	$(INSTALL_DATA) ./luasrc/view/vhusbd/index.htm $(1)/usr/lib/lua/luci/view/vhusbd/index.htm
+          	$(INSTALL_BIN) ./root/etc/init.d/vhusbd $(1)/etc/init.d/vhusbd
+          	$(INSTALL_BIN) ./root/usr/bin/vhusbd $(1)/usr/bin/vhusbd
+          endef
+          $(eval $(call BuildPackage,luci-app-virtualhere))
+          EOF
+          sed -i 's/^ \{10\}//' custom-feeds/luci-app-virtualhere/Makefile
+          echo "src-link virtualhere $(pwd)/custom-feeds" >> feeds.conf.default
+          ./scripts/feeds update virtualhere
           ./scripts/feeds install luci-app-virtualhere
 
           # 9) OFA / OAF 行为管理(OpenAppFilter: luci-app-oaf + appfilter + kmod-oaf)
